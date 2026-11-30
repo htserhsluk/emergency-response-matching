@@ -49,7 +49,10 @@ function Start-KubeForward([string]$Service,[int]$LocalPort,[int]$RemotePort){
 }
 function Kube-Sync([string]$Primary,[string]$Standby){
     Kube-Wait { (Kube-Sql $Primary "SELECT count(*) FROM pg_stat_replication WHERE application_name='node-$Standby' AND state='streaming'") -eq '1' } 'streaming replica'
-    Kube-Sql $Primary "ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (`"node-$Standby`")'" | Out-Null
+    # Pass SQL through stdin so Windows PowerShell preserves the quoted standby name.
+    $sql = "ALTER SYSTEM SET synchronous_standby_names = 'FIRST 1 (`"node-$Standby`")';"
+    $sql | & kubectl --context erm-lab -n erm exec -i "node-$Primary-0" -c db -- psql -U erm -d erm -v ON_ERROR_STOP=1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not configure the synchronous standby' }
     Kube-Sql $Primary 'ALTER SYSTEM SET synchronous_commit = remote_apply' | Out-Null
     Kube-Sql $Primary 'SELECT pg_reload_conf()' | Out-Null
     Kube-Wait { (Kube-Sql $Primary "SELECT count(*) FROM pg_stat_replication WHERE application_name='node-$Standby' AND sync_state='sync'") -eq '1' } 'synchronous replica'
